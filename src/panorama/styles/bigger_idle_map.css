@@ -1,7 +1,7 @@
 /* biggerIdleMap: while you're not fighting, the minimap is much larger.
  *
  * scripts/bigger_idle_map.vts puts biggerIdleMapEnlarged on #minimap_persp whenever we are not in
- * combat, in the scoreboard, zoomed or reloading, so every rule here is scoped to
+ * combat, in the scoreboard or zoomed, so every rule here is scoped to
  * #minimap_persp.biggerIdleMapEnlarged.
  * Without the class none of them match and the vanilla minimap rules in hud.css / hud_minimap.css
  * apply.

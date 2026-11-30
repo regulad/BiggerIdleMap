@@ -8,7 +8,6 @@ any of these is true:
 - you're in combat (the game's own in-combat state)
 - you're holding Tab (scoreboard)
 - you're zoomed in (ADS)
-- you're reloading
 
 The whole minimap widget scales: map, icons, frame and district name. It stays in the bottom-right
 corner.
@@ -38,14 +37,13 @@ Damage you deal to troopers or neutrals doesn't count.
 
 ## How it works
 
-The four conditions are classes the game's C++ HUD already sets:
+The three conditions are classes the game's C++ HUD already sets:
 
 | Condition | Class | Panel |
 | --- | --- | --- |
 | In combat | `gInCombat` (global) | mirrored onto `#minimap_persp`, see below |
 | Scoreboard (Tab) | `gScoreboardOpen` (global) | mirrored onto `#minimap_persp`, see below |
 | Zoomed | `isZoomed` | `#health_and_abilities_container` |
-| Reloading | `reloading` | the crosshair's gun element (`.ability_element_gun`) |
 
 A `<GlobalClassListener classes="..."/>` mirrors global classes onto its parent panel. Vanilla relies
 on this: `hud_movement_speed.xml` has a childless `<GlobalClassListener classes="gShopOpen" />`, and
@@ -53,8 +51,8 @@ on this: `hud_movement_speed.xml` has a childless `<GlobalClassListener classes=
 minimap's wrapper in `panorama/layout/hud.xml`. That, and including the mod's stylesheet and
 script, is all of [`patches/hud.xml.patch`](patches/hud.xml.patch).
 
-Zooming and reloading aren't global classes, and Panorama CSS can't select on unrelated panels, so
-`panorama/scripts/bigger_idle_map.vts` (also included from `hud.xml`) polls all four 20 times a
+Zooming isn't a global class, and Panorama CSS can't select on unrelated panels, so
+`panorama/scripts/bigger_idle_map.vts` (also included from `hud.xml`) polls all three 20 times a
 second. When none is set, it puts `biggerIdleMapEnlarged` on `#minimap_persp`.
 
 `panorama/styles/bigger_idle_map.css` only styles `#minimap_persp.biggerIdleMapEnlarged`, scaling the
