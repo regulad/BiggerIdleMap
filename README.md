@@ -29,8 +29,8 @@ With [Grimoire](https://grimoiremods.com/) or Deadlock Mod Manager, or by hand:
 
 - Only changes UI files: one layout, one stylesheet, one script.
 - Replaces `panorama/layout/hud.xml`, so it conflicts with other mods that replace that file.
-- Built for Deadlock build 6890 (November 30, 2026). A game update that changes the HUD can turn the
-  mod off until it's rebuilt.
+- A release's version is the Deadlock build it was built against. A game update that changes the HUD
+  can turn the mod off until it's rebuilt.
 
 In-combat state is set when you hit an enemy hero, or when a hero, neutral or trooper hits you.
 Damage you deal to troopers or neutrals doesn't count.

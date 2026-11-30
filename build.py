@@ -19,7 +19,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -78,6 +77,16 @@ def find_deadlock(explicit: str | None) -> Path:
         if (c / "game/citadel/gameinfo.gi").is_file():
             return c
     raise SystemExit("Deadlock not found; pass --game <path to the Deadlock folder> or set DEADLOCK_PATH.")
+
+
+def game_build(deadlock: Path) -> str:
+    """The installed game's build number, e.g. "6890": ClientVersion in game/citadel/steam.inf. A
+    release's version is the build it was built against."""
+    inf = (deadlock / "game/citadel/steam.inf").read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"^ClientVersion=(\d+)\s*$", inf, re.M)
+    if not m:
+        raise SystemExit("game/citadel/steam.inf has no ClientVersion line")
+    return m.group(1)
 
 
 def ensure_vrf() -> Path:
@@ -225,7 +234,7 @@ def build(deadlock: Path, vrf: Path, scale: float) -> Path:
     out_vpk = BUILD / "pak01_dir.vpk"
     vpk.new(str(stage)).save(str(out_vpk))
 
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    version = game_build(deadlock)
     DIST.mkdir(exist_ok=True)
     release = DIST / f"biggerIdleMap-{version}.zip"
     with zipfile.ZipFile(release, "w", zipfile.ZIP_DEFLATED) as z:

@@ -1,6 +1,8 @@
 [project]
 name = "biggerIdleMap"
-version = "0.1.0"
+# A release's version is the Deadlock build it was built against, which build.py reads from the
+# game's steam.inf.
+dynamic = ["version"]
 description = "Deadlock HUD mod: a much larger minimap whenever you're not fighting."
 readme = "README.md"
 authors = [{ name = "Parker Wahle" }]
@@ -9,3 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "vpk==1.4.0",
 ]
+
+[tool.uv]
+# A build script, not a package: never build or install the project itself.
+package = false
