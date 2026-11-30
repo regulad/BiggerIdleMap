@@ -18,7 +18,8 @@ corner.
 
 ## Install
 
-With [Grimoire](https://grimoiremods.com/) or Deadlock Mod Manager, or by hand:
+With [Grimoire](https://grimoiremods.com/) or Deadlock Mod Manager, or by hand from a zip on the
+[releases page](https://github.com/regulad/BiggerIdleMap/releases):
 
 1. Copy `pak01_dir.vpk` into `Deadlock\game\citadel\addons\`. If that name is taken, rename it to
    the next free number (`pak02_dir.vpk`, ...).
@@ -29,8 +30,9 @@ With [Grimoire](https://grimoiremods.com/) or Deadlock Mod Manager, or by hand:
 
 - Only changes UI files: one layout, one stylesheet, one script.
 - Replaces `panorama/layout/hud.xml`, so it conflicts with other mods that replace that file.
-- A release's version is the Deadlock build it was built against. A game update that changes the HUD
-  can turn the mod off until it's rebuilt.
+- A release's version is the Deadlock build it was built against, with `_1`, `_2`, ... for later
+  releases on the same build (`6891`, `6891_1`). A game update that changes the HUD can turn the mod
+  off until it's rebuilt.
 
 In-combat state is set when you hit an enemy hero, or when a hero, neutral or trooper hits you.
 Damage you deal to troopers or neutrals doesn't count.
@@ -61,26 +63,52 @@ happens if the script fails.
 
 ## Build
 
-Requirements: Windows, [uv](https://docs.astral.sh/uv/), git, and Deadlock installed through Steam.
+Requirements: Windows, [uv](https://docs.astral.sh/uv/) and git. Deadlock itself isn't needed.
 
 ```powershell
+git clone --recurse-submodules https://github.com/regulad/BiggerIdleMap.git
 uv run build.py               # -> dist/biggerIdleMap-<version>.zip, containing pak01_dir.vpk
 ```
 
 Options: `--scale 1.5` sets the enlarged size relative to vanilla (at most about 2.05), and
-`--game <path>` overrides the auto-detected install (`DEADLOCK_PATH` works too).
+`--version 6891_1` names a later release on the same Deadlock build (the default is the build alone).
 
 The build:
 
-1. Decompiles the installed game's files that `patches/` changes into `build/game`, and the game's
-   `hud.css`, with Source2Viewer-CLI, fetched into `.tools/` on first run and pinned by version and
-   SHA-256.
-2. Applies `patches/*.patch` with `git apply` and checks `--scale` against the vanilla minimap size
-   in `hud.css`. If a game update breaks either, the build stops and says which.
+1. Takes Deadlock's files from `third_party/GameTracking-Deadlock`, a submodule of
+   [SteamTracking/GameTracking-Deadlock](https://github.com/SteamTracking/GameTracking-Deadlock),
+   which commits the game's files, decompiled, after every Deadlock update. The submodule's commit is
+   the Deadlock build the mod is built for, and its `game/citadel/steam.inf` names it.
+2. Copies the files that `patches/` changes into `build/game`, applies `patches/*.patch` there with
+   `git apply`, and checks `--scale` against the vanilla minimap size in `hud.css`. If a game update
+   breaks either, the build stops and says which.
 3. Compiles the patched files and `src/` into Source 2 resources (`panorama.py`) and syntax-checks
    the script with `node --check` if Node is installed. No CSDK or `resourcecompiler.exe` is needed.
-4. Reads every compiled file back with Source2Viewer-CLI and checks it matches its source.
+4. Reads every compiled file back with Source2Viewer-CLI, fetched into `.tools/` on first run and
+   pinned by version and SHA-256, and checks it matches its source.
 5. Packs `pak01_dir.vpk` and zips it.
+
+### Updating to a new Deadlock build
+
+Move the submodule to GameTracking-Deadlock's latest commit (each commit's title starts with the
+build it tracks), build, and commit the submodule:
+
+```powershell
+git submodule update --remote third_party/GameTracking-Deadlock
+uv run build.py
+git commit -m "build(deadlock): build for Deadlock <build>" third_party/GameTracking-Deadlock
+```
+
+### Releasing
+
+Push an annotated tag, `v` and the version, whose message is the release notes.
+[`.github/workflows/build.yml`](.github/workflows/build.yml) builds it and publishes the zip as a
+GitHub release. The tag has to be for the submodule's build.
+
+```powershell
+git tag -a v6891 -m "<notes>"
+git push origin v6891
+```
 
 ### Changing the patch
 
@@ -113,5 +141,7 @@ Available under the [AGPLv3](LICENSE) (or later). `panorama.py` also carries its
 - [Vergir/deadlock-hud-resize](https://github.com/Vergir/deadlock-hud-resize) (MIT): the Panorama
   resource compiler code, adapted.
 - [ValveResourceFormat/ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat)
-  (MIT): Source2Viewer-CLI, used to decompile the game's HUD files.
+  (MIT): Source2Viewer-CLI, used to read the compiled files back.
+- [SteamTracking/GameTracking-Deadlock](https://github.com/SteamTracking/GameTracking-Deadlock): the
+  game's HUD files, decompiled, which the build patches.
 - [ValvePython/vpk](https://github.com/ValvePython/vpk) (MIT): VPK packing.

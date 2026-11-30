@@ -83,12 +83,6 @@ def _format(rel: str) -> tuple[PurePosixPath, tuple]:
         raise ValueError(f"don't know how to compile {rel}") from None
 
 
-def compiled_path(rel: str) -> str:
-    """The compiled game path of a source file, e.g. "panorama/styles/foo.css" -> "panorama/styles/foo.vcss_c"."""
-    path, (suffix, _, _) = _format(rel)
-    return str(path.with_suffix(suffix))
-
-
 def compile_text(rel: str, text: str) -> tuple[str, bytes]:
     """Compile one source file. rel is its game path, e.g. "panorama/styles/foo.css".
     Returns (compiled game path, compiled bytes)."""

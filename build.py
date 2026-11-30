@@ -2,13 +2,16 @@
 
   uv run build.py               # -> dist/biggerIdleMap-<version>.zip, containing pak01_dir.vpk
 
-The mod's changes to the game's own files are git patches in patches/. Every build decompiles the
-files they touch from your Deadlock install into build/game and applies the patches there, so after
-a Deadlock update a rebuild is usually all it takes. If Valve changes the lines a patch touches, the
-build stops with git's error; "Changing the patch" in README.md says how to update it.
+Deadlock's own files come from third_party/GameTracking-Deadlock, a git submodule of SteamTracking's
+GameTracking-Deadlock, which commits the game's files, decompiled, after every Deadlock update. The
+submodule's commit is the Deadlock build the mod is built for, and its steam.inf names it.
+
+The mod's changes to the game's own files are git patches in patches/. Every build copies the files
+they touch into build/game and applies the patches there. If Valve changes the lines a patch
+touches, the build stops with git's error; "Changing the patch" in README.md says how to update it.
 
 The enlarged size is checked against the vanilla minimap geometry in the game's hud.css.
-Everything under src/ is compiled as is.
+Everything under src/ is compiled as is, and every compiled file is read back with Source2Viewer-CLI.
 """
 import argparse
 import hashlib
@@ -35,58 +38,44 @@ GAME = BUILD / "game"
 DIST = ROOT / "dist"
 TOOLS = ROOT / ".tools"
 
-HUD_CSS = "panorama/styles/hud.vcss_c"
+CITADEL = ROOT / "third_party/GameTracking-Deadlock/game/citadel"
+STEAM_INF = CITADEL / "steam.inf"
+PAK01 = CITADEL / "pak01_dir"  # the files in the game's pak01_dir.vpk, decompiled
+HUD_CSS = "panorama/styles/hud.css"
 HUD_HEIGHT = 1080  # Panorama lays the HUD out on a canvas 1080 units tall at every resolution.
 
-# The first line Source2Viewer-CLI writes on a decompiled file, e.g.
-# "<!-- xml reconstructed by Source 2 Viewer 20.1.0.0 - ... -->" or "/* Prettified by Source 2 Viewer ... */".
+# The first line Source2Viewer-CLI writes on a decompiled file, e.g. GameTracking-Deadlock's
+# "<!-- xml reconstructed by Source 2 Viewer - ... -->" or "/* Prettified by Source 2 Viewer - ... */".
 VRF_BANNER = re.compile(r"\A[^\n]*Source 2 Viewer[^\n]*\n")
 
-# Source2Viewer-CLI (ValveResourceFormat, MIT) decompiles the game's own panorama files. It is
-# fetched on first use into .tools/, pinned by version and sha256.
+# Source2Viewer-CLI (ValveResourceFormat, MIT) reads every compiled file back. It is fetched on
+# first use into .tools/, pinned by version and sha256.
 VRF_VERSION = "20.1"
 VRF_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/"
            f"{VRF_VERSION}/cli-windows-x64.zip")
 VRF_SHA256 = "67aaf8a67a85ca60fd09ff343e62103a4cdf3a2d177fc656231d7d734c5b3aa3"
 
 
-def find_deadlock(explicit: str | None) -> Path:
-    """The Deadlock install root (the folder containing game/)."""
-    if explicit or os.environ.get("DEADLOCK_PATH"):
-        candidates = [Path(explicit or os.environ["DEADLOCK_PATH"])]
-    else:
-        steam_roots = []
-        if sys.platform == "win32":
-            import winreg
-            for hive, key, value in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
-                                     (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath")):
-                try:
-                    with winreg.OpenKey(hive, key) as k:
-                        steam_roots.append(Path(winreg.QueryValueEx(k, value)[0]))
-                except OSError:
-                    pass
-        libraries = []
-        for steam in steam_roots:
-            libraries.append(steam)
-            vdf = steam / "steamapps/libraryfolders.vdf"
-            if vdf.is_file():
-                for m in re.finditer(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="replace")):
-                    libraries.append(Path(m.group(1).replace("\\\\", "\\")))
-        candidates = [lib / "steamapps/common/Deadlock" for lib in libraries]
-    for c in candidates:
-        if (c / "game/citadel/gameinfo.gi").is_file():
-            return c
-    raise SystemExit("Deadlock not found; pass --game <path to the Deadlock folder> or set DEADLOCK_PATH.")
-
-
-def game_build(deadlock: Path) -> str:
-    """The installed game's build number, e.g. "6890": ClientVersion in game/citadel/steam.inf. A
-    release's version is the build it was built against."""
-    inf = (deadlock / "game/citadel/steam.inf").read_text(encoding="utf-8", errors="replace")
-    m = re.search(r"^ClientVersion=(\d+)\s*$", inf, re.M)
+def game_build() -> str:
+    """The Deadlock build the submodule holds, e.g. "6891": ClientVersion in its steam.inf."""
+    if not STEAM_INF.is_file():
+        raise SystemExit("third_party/GameTracking-Deadlock is empty; run: git submodule update --init")
+    m = re.search(r"^ClientVersion=(\d+)\s*$", STEAM_INF.read_text(encoding="utf-8"), re.M)
     if not m:
-        raise SystemExit("game/citadel/steam.inf has no ClientVersion line")
+        raise SystemExit(f"{STEAM_INF.relative_to(ROOT).as_posix()} has no ClientVersion line")
     return m.group(1)
+
+
+def release_version(requested: str | None) -> str:
+    """A release's version: the Deadlock build it's built against, with _1, _2, ... for later
+    releases on the same build (6891, 6891_1). A requested version must be for the submodule's build."""
+    game = game_build()
+    if requested is None:
+        return game
+    if not re.fullmatch(rf"{game}(_[1-9]\d*)?", requested):
+        raise SystemExit(f"--version {requested} isn't for the Deadlock build in third_party/, {game} "
+                         f"(expected {game} or {game}_<n>)")
+    return requested
 
 
 def ensure_vrf() -> Path:
@@ -127,8 +116,8 @@ def git(cwd: Path, *args: str, failure: str | None = None) -> str:
     return r.stdout
 
 
-def patched_sources(vrf: Path, game_vpk: str) -> dict[str, str]:
-    """The game files that patches/ changes, decompiled from game_vpk, with the patches applied.
+def patched_sources() -> dict[str, str]:
+    """The game files that patches/ changes, with the patches applied.
 
     They are laid out in GAME, a scratch git work tree whose index holds the vanilla files and whose
     working tree holds the patched ones, so `git -C build/game diff` is the patches' change."""
@@ -144,7 +133,10 @@ def patched_sources(vrf: Path, game_vpk: str) -> dict[str, str]:
             if entry:
                 paths.add(entry.split("\t", 2)[2])
     for rel in sorted(paths):
-        text = decompile(vrf, GAME / rel, "-i", game_vpk, "-f", panorama.compiled_path(rel))
+        if not (PAK01 / rel).is_file():
+            raise SystemExit(f"patches/ changes {rel}, which isn't in third_party/GameTracking-Deadlock")
+        text = (PAK01 / rel).read_text(encoding="utf-8")
+        (GAME / rel).parent.mkdir(parents=True, exist_ok=True)
         (GAME / rel).write_text(VRF_BANNER.sub("", text), encoding="utf-8", newline="\n")
     git(GAME, "add", "-A")
     for patch in patches:
@@ -200,19 +192,16 @@ def remove_readonly(func, path, _exc) -> None:
     func(path)
 
 
-def build(deadlock: Path, vrf: Path, scale: float) -> Path:
+def build(vrf: Path, scale: float, version: str) -> Path:
     if BUILD.exists():
         shutil.rmtree(BUILD, onexc=remove_readonly)
     stage = BUILD / "stage"
     stage.mkdir(parents=True)
     work = BUILD / "work"
-    game_vpk = str(deadlock / "game/citadel/pak01_dir.vpk")
 
-    # Sources: the game's files as patches/ changes them, plus everything under src/. With a filter
-    # matching exactly one file, Source2Viewer-CLI's -o names the output file itself.
-    sources = patched_sources(vrf, game_vpk)
-    vanilla_css = decompile(vrf, work / "vanilla/hud.css", "-i", game_vpk, "-f", HUD_CSS)
-    values = enlarged_geometry(vanilla_css, scale)
+    # Sources: the game's files as patches/ changes them, plus everything under src/.
+    sources = patched_sources()
+    values = enlarged_geometry((PAK01 / HUD_CSS).read_text(encoding="utf-8"), scale)
     for path in sorted(SRC.rglob("*")):
         if path.is_file():
             sources[path.relative_to(SRC).as_posix()] = render(path.read_text(encoding="utf-8"), values)
@@ -234,7 +223,6 @@ def build(deadlock: Path, vrf: Path, scale: float) -> Path:
     out_vpk = BUILD / "pak01_dir.vpk"
     vpk.new(str(stage)).save(str(out_vpk))
 
-    version = game_build(deadlock)
     DIST.mkdir(exist_ok=True)
     release = DIST / f"biggerIdleMap-{version}.zip"
     with zipfile.ZipFile(release, "w", zipfile.ZIP_DEFLATED) as z:
@@ -245,17 +233,18 @@ def build(deadlock: Path, vrf: Path, scale: float) -> Path:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--game", help="Deadlock install folder (default: found via Steam, or DEADLOCK_PATH)")
     ap.add_argument("--vrf", help="path to Source2Viewer-CLI (default: fetched into .tools/)")
     ap.add_argument("--scale", type=float, default=1.5,
                     help="minimap size while you're not fighting, relative to vanilla (default 1.5)")
+    ap.add_argument("--version", help="release version: the Deadlock build, or <build>_<n> for a later "
+                                      "release on the same build (default: the submodule's build)")
     args = ap.parse_args()
     if args.scale <= 0:
         ap.error("--scale must be positive")
 
-    deadlock = find_deadlock(args.game)
+    version = release_version(args.version)
     vrf = Path(args.vrf) if args.vrf else ensure_vrf()
-    build(deadlock, vrf, args.scale)
+    build(vrf, args.scale, version)
 
 
 if __name__ == "__main__":

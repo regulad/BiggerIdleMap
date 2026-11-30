@@ -1,0 +1,95 @@
+# Builds the mod on every push and pull request, so a change that breaks the build, or a Deadlock
+# build in third_party/GameTracking-Deadlock that patches/hud.xml.patch no longer applies to, shows
+# up before a release. An annotated tag publishes a GitHub release, as regulad/lime's release.yml.
+#
+# A version is the Deadlock build the mod is built for (third_party/GameTracking-Deadlock's
+# steam.inf); a later release on the same build adds _1, then _2. The tag is v<version>, and its
+# message is the release's notes:
+#
+#   git tag -a v6891 -m "<notes>" && git push origin v6891
+#
+# build.py refuses a tag that isn't for the submodule's build. The build job holds no token that
+# can write; only the release job, which builds nothing, publishes.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    # Source2Viewer-CLI, which reads the compiled files back, is pinned for Windows only (build.py).
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      # Actions are pinned to commit SHAs, with the version they were tagged in the comment.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Deadlock's files, at the depth of the main checkout (1).
+          submodules: true
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      # Source2Viewer-CLI, which build.py fetches into .tools/, pinned by the version and SHA-256 it
+      # declares.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ hashFiles('build.py') }}
+      - name: Build
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ($env:REF_TYPE -eq 'tag') { uv run build.py --version ($env:TAG -replace '^v', '') }
+          else { uv run build.py }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: biggerIdleMap
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      # gh reads the notes from the tag in a clone: --notes-from-tag refuses --repo. Checkout leaves
+      # the tag lightweight, pointing at the commit (actions/checkout#290), so the annotated tag,
+      # message and all, is fetched over it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the annotated tag
+        run: |
+          git fetch --force --no-tags --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          if [ "$(git cat-file -t "$TAG")" != tag ]; then
+            echo "$TAG isn't an annotated tag: its message is the release notes (git tag -a)."
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: biggerIdleMap
+          path: assets
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l assets
+          gh release create "$TAG" assets/* --title "BiggerIdleMap ${TAG#v}" --notes-from-tag --verify-tag
