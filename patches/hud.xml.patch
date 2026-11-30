@@ -1,0 +1,24 @@
+diff --git a/panorama/layout/hud.xml b/panorama/layout/hud.xml
+index 22431d0..5415243 100644
+--- a/panorama/layout/hud.xml
++++ b/panorama/layout/hud.xml
+@@ -5,7 +5,11 @@
+ 		<include src="s2r://panorama/styles/hud_common.vcss" />
+ 		<include src="s2r://panorama/styles/npc_icons.vcss" />
+ 		<include src="s2r://panorama/styles/hud.vcss" />
++		<include src="s2r://panorama/styles/bigger_idle_map.vcss" />
+ 	</styles>
++	<scripts>
++		<include src="s2r://panorama/scripts/bigger_idle_map.vts" />
++	</scripts>
+ 	<snippets>
+ 		<snippet name="OffscreenEnemySnippet">
+ 			<Panel class="damage_offscreen">
+@@ -210,6 +214,7 @@
+ 				<Panel class="clamp_width" hittest="false">
+ 					<CitadelHudDamageSummary id="hud_damage_summary" />
+ 					<GlobalClassListener id="minimap_persp" hittest="false" classes="gDetailView gScoreboardOpen gMinimapTargeting">
++						<GlobalClassListener hittest="false" classes="gInCombat gScoreboardOpen" />
+ 						<Panel id="minimap_hints">
+ 							<Label id="MinimapTip1" html="true" text="#Minimap_HintControls_MinimapPing" />
+ 							<Label id="MinimapTip2" html="true" text="#Minimap_HintControls_MinimapRadialMenu" />

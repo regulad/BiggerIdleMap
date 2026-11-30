@@ -2,14 +2,10 @@
 
   uv run build.py               # -> dist/biggerIdleMap-<version>.zip, containing pak01_dir.vpk
 
-The game's own hud.xml is decompiled from your Deadlock install on every build and patched in three
-places, so after a Deadlock update a rebuild is usually all it takes. If Valve changes the markup a
-patch anchors on, the build stops and says which:
-
-  1. <styles>: include our stylesheet after hud.vcss.
-  2. <scripts>: include our script.
-  3. <GlobalClassListener id="minimap_persp">: add a child listener that puts the engine's
-     gInCombat and gScoreboardOpen global classes on #minimap_persp.
+The mod's changes to the game's own files are git patches in patches/. Every build decompiles the
+files they touch from your Deadlock install into build/game and applies the patches there, so after
+a Deadlock update a rebuild is usually all it takes. If Valve changes the lines a patch touches, the
+build stops with git's error; "Changing the patch" in README.md says how to update it.
 
 The enlarged size is checked against the vanilla minimap geometry in the game's hud.css.
 Everything under src/ is compiled as is.
@@ -19,6 +15,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,15 +30,18 @@ import panorama
 
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
+PATCHES = ROOT / "patches"
 BUILD = ROOT / "build"
+GAME = BUILD / "game"
 DIST = ROOT / "dist"
 TOOLS = ROOT / ".tools"
 
-HUD_XML = "panorama/layout/hud.vxml_c"
 HUD_CSS = "panorama/styles/hud.vcss_c"
-STYLESHEET = "s2r://panorama/styles/bigger_idle_map.vcss"
-SCRIPT = "s2r://panorama/scripts/bigger_idle_map.vts"
 HUD_HEIGHT = 1080  # Panorama lays the HUD out on a canvas 1080 units tall at every resolution.
+
+# The first line Source2Viewer-CLI writes on a decompiled file, e.g.
+# "<!-- xml reconstructed by Source 2 Viewer 20.1.0.0 - ... -->" or "/* Prettified by Source 2 Viewer ... */".
+VRF_BANNER = re.compile(r"\A[^\n]*Source 2 Viewer[^\n]*\n")
 
 # Source2Viewer-CLI (ValveResourceFormat, MIT) decompiles the game's own panorama files. It is
 # fetched on first use into .tools/, pinned by version and sha256.
@@ -110,33 +110,38 @@ def decompile(vrf: Path, out: Path, *args: str) -> str:
     return out.read_text(encoding="utf-8")
 
 
-def patch_hud_xml(text: str) -> str:
-    # Drop the "xml reconstructed by Source 2 Viewer" banner.
-    text = re.sub(r"\A\s*<!--.*?-->\s*", "", text, flags=re.S)
+def git(cwd: Path, *args: str, failure: str | None = None) -> str:
+    """Run git in cwd and return its output. On failure, stop with failure (or the command) and git's error."""
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise SystemExit(f"{failure or 'git ' + ' '.join(args) + ' failed'}:\n{r.stderr.strip()}")
+    return r.stdout
 
-    anchor = re.compile(r'^([ \t]*)<include src="s2r://panorama/styles/hud\.vcss" />[ \t]*$', re.M)
-    if len(anchor.findall(text)) != 1:
-        raise SystemExit('hud.xml: expected exactly one <include src="s2r://panorama/styles/hud.vcss" />')
-    text = anchor.sub(lambda m: f'{m.group(0)}\n{m.group(1)}<include src="{STYLESHEET}" />', text)
 
-    scripts = re.compile(r'^([ \t]*)<scripts>[ \t]*$', re.M)
-    styles_end = re.compile(r'^([ \t]*)</styles>[ \t]*$', re.M)
-    if len(scripts.findall(text)) == 1:
-        text = scripts.sub(lambda m: f'{m.group(0)}\n{m.group(1)}\t<include src="{SCRIPT}" />', text)
-    elif len(scripts.findall(text)) == 0 and len(styles_end.findall(text)) == 1:
-        text = styles_end.sub(lambda m: f'{m.group(0)}\n{m.group(1)}<scripts>\n{m.group(1)}\t<include src="{SCRIPT}" />'
-                                        f'\n{m.group(1)}</scripts>', text)
-    else:
-        raise SystemExit("hud.xml: expected one </styles> and at most one <scripts>")
+def patched_sources(vrf: Path, game_vpk: str) -> dict[str, str]:
+    """The game files that patches/ changes, decompiled from game_vpk, with the patches applied.
 
-    # A GlobalClassListener mirrors global classes onto its parent panel (vanilla styles
-    # CitadelHudMovementSpeed.gShopOpen for <GlobalClassListener id="movespeed_container">), so a
-    # childless listener inside #minimap_persp puts gInCombat and gScoreboardOpen on #minimap_persp itself.
-    persp = re.compile(r'^([ \t]*)<GlobalClassListener\b[^>]*\bid="minimap_persp"[^>]*(?<!/)>[ \t]*$', re.M)
-    if len(persp.findall(text)) != 1:
-        raise SystemExit('hud.xml: expected exactly one <GlobalClassListener id="minimap_persp"> with children')
-    return persp.sub(lambda m: f'{m.group(0)}\n{m.group(1)}\t<GlobalClassListener hittest="false" '
-                               f'classes="gInCombat gScoreboardOpen" />', text)
+    They are laid out in GAME, a scratch git work tree whose index holds the vanilla files and whose
+    working tree holds the patched ones, so `git -C build/game diff` is the patches' change."""
+    if not shutil.which("git"):
+        raise SystemExit("git not found; it applies the patches in patches/.")
+    patches = sorted(PATCHES.glob("*.patch"))
+    GAME.mkdir(parents=True)
+    git(GAME, "init", "-q")
+    paths = set()
+    for patch in patches:
+        # --numstat lists the files a patch touches without applying it: "added\tdeleted\tpath".
+        for entry in git(GAME, "apply", "--numstat", "-z", str(patch)).split("\0"):
+            if entry:
+                paths.add(entry.split("\t", 2)[2])
+    for rel in sorted(paths):
+        text = decompile(vrf, GAME / rel, "-i", game_vpk, "-f", panorama.compiled_path(rel))
+        (GAME / rel).write_text(VRF_BANNER.sub("", text), encoding="utf-8", newline="\n")
+    git(GAME, "add", "-A")
+    for patch in patches:
+        git(GAME, "apply", str(patch), failure=f"{patch.name} doesn't apply to this Deadlock build; "
+                                               f"see \"Changing the patch\" in README.md")
+    return {rel: (GAME / rel).read_text(encoding="utf-8") for rel in sorted(paths)}
 
 
 def css_length(hud_css: str, selector: str, prop: str, unit: str, default: float | None = None) -> float:
@@ -179,18 +184,24 @@ def render(text: str, values: dict[str, str]) -> str:
     return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], text)
 
 
+def remove_readonly(func, path, _exc) -> None:
+    """shutil.rmtree onexc handler for git's read-only object files on Windows, from the example in
+    Python's shutil documentation (https://docs.python.org/3/library/shutil.html#rmtree-example)."""
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
 def build(deadlock: Path, vrf: Path, scale: float) -> Path:
-    shutil.rmtree(BUILD, ignore_errors=True)
+    if BUILD.exists():
+        shutil.rmtree(BUILD, onexc=remove_readonly)
     stage = BUILD / "stage"
     stage.mkdir(parents=True)
     work = BUILD / "work"
     game_vpk = str(deadlock / "game/citadel/pak01_dir.vpk")
 
-    # Sources: the game's patched hud.xml plus everything under src/. With a filter matching exactly
-    # one file, Source2Viewer-CLI's -o names the output file itself.
-    sources: dict[str, str] = {}
-    vanilla_xml = decompile(vrf, work / "vanilla/hud.xml", "-i", game_vpk, "-f", HUD_XML)
-    sources["panorama/layout/hud.xml"] = patch_hud_xml(vanilla_xml)
+    # Sources: the game's files as patches/ changes them, plus everything under src/. With a filter
+    # matching exactly one file, Source2Viewer-CLI's -o names the output file itself.
+    sources = patched_sources(vrf, game_vpk)
     vanilla_css = decompile(vrf, work / "vanilla/hud.css", "-i", game_vpk, "-f", HUD_CSS)
     values = enlarged_geometry(vanilla_css, scale)
     for path in sorted(SRC.rglob("*")):
@@ -208,9 +219,8 @@ def build(deadlock: Path, vrf: Path, scale: float) -> Path:
 
         # Read it back with an independent parser before shipping it.
         back = decompile(vrf, work / "readback" / rel, "-i", str(dest))
-        for marker in ("gInCombat", "gScoreboardOpen", STYLESHEET, SCRIPT, "biggerIdleMapEnlarged"):
-            if marker in text and marker not in back:
-                raise SystemExit(f"read-back of {out_rel} lost {marker!r}; the container format is off")
+        if back != text:
+            raise SystemExit(f"read-back of {out_rel} differs from its source; the container format is off")
 
     out_vpk = BUILD / "pak01_dir.vpk"
     vpk.new(str(stage)).save(str(out_vpk))

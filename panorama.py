@@ -67,16 +67,30 @@ def _text_data_block(text: bytes) -> bytes:
     return struct.pack("<IH", zlib.crc32(text) & 0xFFFFFFFF, 0) + text
 
 
+# Source suffix -> (compiled suffix, resource version, DATA block from the UTF-8 text).
+_FORMATS = {
+    ".css": (".vcss_c", 3, _text_data_block),
+    ".xml": (".vxml_c", 3, _text_data_block),
+    ".vts": (".vts_c", 2, bytes),
+}
+
+
+def _format(rel: str) -> tuple[PurePosixPath, tuple]:
+    path = PurePosixPath(rel)
+    try:
+        return path, _FORMATS[path.suffix.lower()]
+    except KeyError:
+        raise ValueError(f"don't know how to compile {rel}") from None
+
+
+def compiled_path(rel: str) -> str:
+    """The compiled game path of a source file, e.g. "panorama/styles/foo.css" -> "panorama/styles/foo.vcss_c"."""
+    path, (suffix, _, _) = _format(rel)
+    return str(path.with_suffix(suffix))
+
+
 def compile_text(rel: str, text: str) -> tuple[str, bytes]:
     """Compile one source file. rel is its game path, e.g. "panorama/styles/foo.css".
     Returns (compiled game path, compiled bytes)."""
-    path = PurePosixPath(rel)
-    raw = text.encode("utf-8")
-    match path.suffix.lower():
-        case ".css":
-            return str(path.with_suffix(".vcss_c")), pack_resource(3, [(b"DATA", _text_data_block(raw))])
-        case ".xml":
-            return str(path.with_suffix(".vxml_c")), pack_resource(3, [(b"DATA", _text_data_block(raw))])
-        case ".vts":
-            return rel + "_c", pack_resource(2, [(b"DATA", raw)])
-    raise ValueError(f"don't know how to compile {rel}")
+    path, (suffix, version, data_block) = _format(rel)
+    return str(path.with_suffix(suffix)), pack_resource(version, [(b"DATA", data_block(text.encode("utf-8")))])

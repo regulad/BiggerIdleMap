@@ -1,0 +1,3 @@
+# LF working trees on every machine, whatever its core.autocrlf. patches/*.patch in particular has to
+# reach `git apply` with the line endings `git diff` wrote it with.
+* text=auto eol=lf
