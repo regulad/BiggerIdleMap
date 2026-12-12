@@ -130,6 +130,11 @@ above:
 git -C build/game apply --reject ../../patches/hud.xml.patch
 ```
 
+## LLM usage
+
+<!--AI_USAGE_DISCLOSED-->
+Anthropic's Claude Code using the model Claude Opus 5.5 was used to accelerate the iteration of this project.
+
 ## License
 
 Written with Claude Opus 5.5 (Anthropic).
