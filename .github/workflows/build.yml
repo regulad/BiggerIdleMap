@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
           # Deadlock's files, at the depth of the main checkout (1).
           submodules: true
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       # Source2Viewer-CLI, which build.py fetches into .tools/, pinned by the version and SHA-256 it
